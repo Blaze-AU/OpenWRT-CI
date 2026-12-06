@@ -8,22 +8,23 @@ UCI_DIR="./package/base-files/files/etc/uci-defaults"
 BUILD_DIR="${BUILD_DIR:-$GITHUB_WORKSPACE}"
 CONFIG_FILE="${CONFIG_FILE:-./.config}"
 
-# ==================== 主题、系统页面 ====================
+# ==================== 主题、系统页面修改 (源码级) ====================
+green "=== 修改系统源码 ==="
 sed -i "/attendedsysupgrade/d" $(find ./feeds/luci/collections -name "Makefile") 2>/dev/null || true
 sed -i "s/luci-theme-bootstrap/luci-theme-$WRT_THEME/g" $(find ./feeds/luci/modules/luci-base -name "flash.js") 2>/dev/null || true
 
-# ==================== WiFi SSID / 密码 ====================
+# ==================== WiFi SSID / 密码修改 (源码级) ====================
 WIFI_SH=$(find ./target/linux/{mediatek/filogic,qualcommax} -path "*/uci-defaults/*set-wireless*" 2>/dev/null | head -n1)
 WIFI_UC="./package/network/config/wifi-scripts/files/lib/wifi/mac80211.uc"
 if [ -f "$WIFI_SH" ]; then
     sed -i "s/BASE_SSID='.*'/BASE_SSID='$WRT_SSID'/g" "$WIFI_SH" 2>/dev/null || true
-    sed -i "s/BASE_WORD='.*'/BASE_WORD='$WRT_PASSWD'/g" "$WIFI_SH" 2>/dev/null || true
+    sed -i "s/BASE_WORD='.*'/BASE_WORD='$WRT_WORD'/g" "$WIFI_SH" 2>/dev/null || true
 elif [ -f "$WIFI_UC" ]; then
     sed -i "s/ssid='.*'/ssid='$(sq_escape "$WRT_SSID")'/g" "$WIFI_UC" 2>/dev/null || true
-    sed -i "s/key='.*'/key='$(sq_escape "$WRT_PASSWD")'/g" "$WIFI_UC" 2>/dev/null || true
+    sed -i "s/key='.*'/key='$(sq_escape "$WRT_WORD")'/g" "$WIFI_UC" 2>/dev/null || true
 fi
 
-# ==================== LAN IP / 主机名 ====================
+# ==================== LAN IP / 主机名修改 (源码级) ====================
 CFG="./package/base-files/files/bin/config_generate"
 sed -i "s/192\.168\.[0-9]*\.[0-9]*/$WRT_IP/g" "$CFG" 2>/dev/null || true
 sed -i "s/hostname='.*'/hostname='$WRT_NAME'/g" "$CFG" 2>/dev/null || true
@@ -86,10 +87,10 @@ for item in "${DISABLE_LIST[@]}"; do
 done
 green "✅ 精简完成"
 
-# ==================== 生成 uci-defaults ====================
+# ==================== 生成 uci-defaults (开机首次启动执行) ====================
 mkdir -p "$UCI_DIR"
 
-# 91 dnsmasq 转发锁定
+# 91 强制 Dnsmasq 转发给 SmartDNS
 cat > "$UCI_DIR/91-dnsmasq-forward" << 'DNSMASQEOF'
 #!/bin/sh
 uci -q delete dhcp.@dnsmasq[0].server
@@ -101,7 +102,7 @@ exit 0
 DNSMASQEOF
 chmod +x "$UCI_DIR/91-dnsmasq-forward"
 
-# 92 NTP
+# 92 NTP 时间同步
 cat > "$UCI_DIR/92-ntp-dns" << 'NTPEOF'
 #!/bin/sh
 uci -q set system.ntp.enabled='1'
@@ -114,9 +115,9 @@ exit 0
 NTPEOF
 chmod +x "$UCI_DIR/92-ntp-dns"
 
-# 93 WiFi配置 (清理-95参数，强制密码)
+# 93 WiFi 强制密码 + 清理 -95 参数
 SAFE_SSID="$(sq_escape "$WRT_SSID")"
-SAFE_PASS="$(sq_escape "$WRT_PASSWD")"
+SAFE_PASS="$(sq_escape "$WRT_WORD")"
 cat > "$UCI_DIR/93-wifi-config" << WIFIEOF
 #!/bin/sh
 for dev in \$(uci show wireless | grep "=wifi-device" | cut -d. -f2 | cut -d= -f1); do
@@ -127,8 +128,6 @@ for dev in \$(uci show wireless | grep "=wifi-device" | cut -d. -f2 | cut -d= -f
     uci -q delete wireless.\$dev.txantenna
     uci -q delete wireless.\$dev.rxantenna
 done
-
-# 固定信道防乱跳
 uci set wireless.radio0.channel='149' 2>/dev/null
 uci set wireless.radio0.htmode='VHT80' 2>/dev/null
 uci set wireless.radio1.channel='11' 2>/dev/null
@@ -146,12 +145,11 @@ exit 0
 WIFIEOF
 chmod +x "$UCI_DIR/93-wifi-config"
 
-# 94 SmartDNS (开启测速，纯UCI防错)
+# 94 SmartDNS 核心配置
 cat > "$UCI_DIR/94-smartdns" << 'SMARTDNSEOF'
 #!/bin/sh
 [ -f /etc/config/smartdns ] || touch /etc/config/smartdns
 
-# 写入基础 UCI
 uci -q batch <<-EOT
     set smartdns.@smartdns[0]=smartdns
     set smartdns.@smartdns[0].enabled='1'
@@ -163,46 +161,26 @@ uci -q batch <<-EOT
     set smartdns.@smartdns[0].serve_expired='1'
     set smartdns.@smartdns[0].cache_persist='1'
     set smartdns.@smartdns[0].cache_size='32768'
-    set smartdns.@smartdns[0].prefetch_domain='1'
     set smartdns.@smartdns[0].min_ttl='60'
-    set smartdns.@smartdns[0].log_level='warn'
 EOT
 
-# 添加服务器节点
 add_server() {
-    local name="$1" ip="$2" group="$3" type="${4:-udp}"
     local sec=$(uci add smartdns server)
     uci set smartdns.$sec.enabled='1'
-    uci set smartdns.$sec.name="$name"
-    uci set smartdns.$sec.ip="$ip"
-    uci set smartdns.$sec.type="$type"
-    uci set smartdns.$sec.server_group="$group"
+    uci set smartdns.$sec.name="$1"
+    uci set smartdns.$sec.ip="$2"
+    uci set smartdns.$sec.type='udp'
+    uci set smartdns.$sec.server_group="$3"
     uci set smartdns.$sec.exclude_default='1'
 }
 add_server 'ali'     '223.5.5.5'       'cn'
 add_server 'dnspod'  '119.29.29.29'    'cn'
-add_server 'ali-doh' 'https://dns.alidns.com/dns-query' 'cn' 'https'
-add_server 'doh-pub' 'https://doh.pub/dns-query'        'cn' 'https'
 add_server 'baidu'   '180.76.76.76'    'cn'
 add_server '360-1'   '101.226.4.6'     'cn'
-add_server '360-2'   '218.30.118.6'    'cn'
 add_server 'cmcc'    '211.136.192.6'   'isp'
 add_server 'cmcc2'   '120.196.165.24'  'isp'
 
-# 创建域名集合文件
 mkdir -p /etc/smartdns/domain-set
-
-cat > /etc/smartdns/domain-set/daily.conf << 'EOF'
-baidu.com
-taobao.com
-tmall.com
-jd.com
-bilibili.com
-zhihu.com
-weibo.com
-163.com
-EOF
-
 cat > /etc/smartdns/domain-set/game.conf << 'EOF'
 qq.com
 tencent.com
@@ -248,40 +226,31 @@ dingtalkapps.com
 meeting.tencent.com
 EOF
 
-cat > /etc/smartdns/domain-set/download.conf << 'EOF'
-apple.com
-icloud.com
-mzstatic.com
-cdn-apple.com
-microsoft.com
-windowsupdate.com
-windows.com
-msftncsi.com
-huawei.com
-hicloud.com
-xiaomi.com
-miui.com
-oppo.com
-vivo.com
+cat > /etc/smartdns/domain-set/daily.conf << 'EOF'
+baidu.com
+taobao.com
+tmall.com
+jd.com
+bilibili.com
+zhihu.com
+weibo.com
+163.com
 EOF
 
-# 写入自定义分流
 cat > /etc/smartdns/custom.conf << 'CUSTOMEOF'
 speed-check-mode ping,tcp:443
 max-reply-ip-num 3
 timeout 300
 retry 1
 
-domain-set -name daily -file /etc/smartdns/domain-set/daily.conf
 domain-set -name game -file /etc/smartdns/domain-set/game.conf
 domain-set -name video -file /etc/smartdns/domain-set/video.conf
 domain-set -name voice -file /etc/smartdns/domain-set/voice.conf
-domain-set -name download -file /etc/smartdns/domain-set/download.conf
+domain-set -name daily -file /etc/smartdns/domain-set/daily.conf
 
 domain-rules /domain-set:game/ -nameserver isp -nameserver cn
 domain-rules /domain-set:voice/ -nameserver isp -nameserver cn
 domain-rules /domain-set:video/ -nameserver cn
-domain-rules /domain-set:download/ -nameserver cn
 domain-rules /domain-set:daily/ -nameserver cn
 
 nameserver /cn/
@@ -292,39 +261,15 @@ exit 0
 SMARTDNSEOF
 chmod +x "$UCI_DIR/94-smartdns"
 
-# 95 拨号自动清缓存
-cat > "$UCI_DIR/95-clear-cache-on-dial" << 'CACHEEOF'
+# 95 关闭冲突的硬件加速 (给 NSS 让路)
+cat > "$UCI_DIR/95-nss-guard" << 'GUARDEOF'
 #!/bin/sh
-mkdir -p /etc/hotplug.d/iface
-cat > /etc/hotplug.d/iface/99-clear-dns-cache << 'EOF'
-#!/bin/sh
-if [ "$INTERFACE" = "wan" ] || [ "$INTERFACE" = "wan6" ]; then
-    if [ "$ACTION" = "ifup" ]; then
-        killall -SIGUSR1 smartdns 2>/dev/null
-    fi
-fi
-EOF
-chmod +x /etc/hotplug.d/iface/99-clear-dns-cache
-exit 0
-CACHEEOF
-chmod +x "$UCI_DIR/95-clear-cache-on-dial"
-
-# 96 屏蔽模块 & 禁用软加速
-cat > "$UCI_DIR/96-modules-and-dns-guard" << 'GUARDEOF'
-#!/bin/sh
-for mod in usb-storage uas xhci-hcd xhci-plat-hcd dwc3 dwc3-qcom usb-common usbcore \
-           scsi_mod sd_mod exfat ntfs3 vfat f2fs ifb nss-ifb sch_htb sch_cake sch_fq_codel; do
-    for f in /etc/modules.d/*; do
-        [ -f "$f" ] || continue
-        sed -i -r "/^[[:space:]]*${mod}([[:space:]]|$)/d" "$f"
-    done
-done
 uci -q set firewall.@defaults[0].flow_offloading='0'
 uci -q set firewall.@defaults[0].flow_offloading_hw='0'
 uci commit firewall
 exit 0
 GUARDEOF
-chmod +x "$UCI_DIR/96-modules-and-dns-guard"
+chmod +x "$UCI_DIR/95-nss-guard"
 
 # ==================== PBUF 自动适配 ====================
 green "=== PBUF 自动配置 ==="
@@ -344,13 +289,4 @@ update_pbuf() {
 }
 update_pbuf
 
-# ==================== 高通平台调整 ====================
-DTS_PATH="./target/linux/qualcommax/dts/"
-if [[ "${WRT_TARGET^^}" == *"QUALCOMMAX"* ]]; then
-	if [[ "$WRT_WIFI" == "WIFI-NO" ]]; then
-		find $DTS_PATH -type f ! -iname '*nowifi*' -exec sed -i 's/ipq\(6018\|8074\).dtsi/ipq\1-nowifi.dtsi/g' {} + 2>/dev/null || true
-		echo "qualcommax set up nowifi successfully!"
-	fi
-fi
-
-green "🎉"
+green "🎉 "

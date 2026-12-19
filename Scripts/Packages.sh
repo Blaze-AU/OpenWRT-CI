@@ -61,7 +61,7 @@ UPDATE_PACKAGE "luci-app-adguardhome" "stevenjoezhang/luci-app-adguardhome" "dev
 UPDATE_PACKAGE "luci-app-smartdns"    "pymumu/luci-app-smartdns"            "master"
 UPDATE_PACKAGE "routelinkd" "tsix2019/RouteLink" "main" "" "luci-app-routelink luci-i18n-routelink-zh-cn"
 
-UPDATE_PACKAGE "easytier" "EasyTier/luci-app-easytier" "main"
+UPDATE_PACKAGE "luci-theme-maofan" "huladabang/luci-theme-maofan" "main"
 UPDATE_PACKAGE "qmodem" "FUjr/QModem" "main"
 UPDATE_PACKAGE "viking" "VIKINGYFY/packages" "main" "" "axonhub diskmanager gecoosac miniupnpd sing-box luci-app-homeproxy luci-app-timewol luci-app-upnp luci-app-wolplus luci-app-wolultra"
 

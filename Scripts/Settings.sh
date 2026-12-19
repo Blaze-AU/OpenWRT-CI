@@ -90,32 +90,7 @@ green "✅ 精简完成"
 # ==================== 生成 uci-defaults (开机首次启动执行) ====================
 mkdir -p "$UCI_DIR"
 
-# 91 强制 Dnsmasq 转发给 SmartDNS
-cat > "$UCI_DIR/91-dnsmasq-forward" << 'DNSMASQEOF'
-#!/bin/sh
-uci -q delete dhcp.@dnsmasq[0].server
-uci -q add_list dhcp.@dnsmasq[0].server='127.0.0.1#6053'
-uci set dhcp.@dnsmasq[0].noresolv='1'
-uci set dhcp.@dnsmasq[0].localise_queries='1'
-uci commit dhcp
-exit 0
-DNSMASQEOF
-chmod +x "$UCI_DIR/91-dnsmasq-forward"
-
-
-# 92 去除运营商 DNS 并自定义 WAN DNS
-cat > "$UCI_DIR/92-wan-custom-dns" << 'WANDNSEOF'
-#!/bin/sh
-uci set network.wan.peerdns='0'
-uci set network.wan6.peerdns='0'
-uci set network.wan.dns='223.5.5.5 119.29.29.29'
-uci set network.wan6.dns='223.5.5.5 119.29.29.29'
-uci commit network
-exit 0
-WANDNSEOF
-chmod +x "$UCI_DIR/92-wan-custom-dns"
-
-# 93 WiFi 强制密码 + 清理 -95 参数
+# 93 WiFi
 SAFE_SSID="$(sq_escape "$WRT_SSID")"
 SAFE_PASS="$(sq_escape "$WRT_WORD")"
 cat > "$UCI_DIR/93-wifi-config" << WIFIEOF
@@ -145,61 +120,6 @@ exit 0
 WIFIEOF
 chmod +x "$UCI_DIR/93-wifi-config"
 
-# 94 SmartDNS 核心配置
-cat > "$UCI_DIR/94-smartdns" << 'SMARTDNSEOF'
-#!/bin/sh
-[ -f /etc/config/smartdns ] || touch /etc/config/smartdns
-
-uci -q batch <<-EOT
-    set smartdns.@smartdns[0]=smartdns
-    set smartdns.@smartdns[0].enabled='1'
-    set smartdns.@smartdns[0].port='6053'
-    set smartdns.@smartdns[0].auto_set_dnsmasq='1'
-    set smartdns.@smartdns[0].tcp_server='1'
-    set smartdns.@smartdns[0].ipv6_server='1'
-    set smartdns.@smartdns[0].dualstack_ip_selection='0'
-    set smartdns.@smartdns[0].serve_expired='1'
-    set smartdns.@smartdns[0].cache_persist='1'
-    set smartdns.@smartdns[0].cache_size='32768'
-    set smartdns.@smartdns[0].min_ttl='60'
-EOT
-
-add_server() {
-    local sec=$(uci add smartdns server)
-    uci set smartdns.$sec.enabled='1'
-    uci set smartdns.$sec.name="$1"
-    uci set smartdns.$sec.ip="$2"
-    uci set smartdns.$sec.type="$3"
-    uci set smartdns.$sec.server_group="$4"
-    uci set smartdns.$sec.exclude_default='1'
-    if [ "$3" = "https" ] || [ "$3" = "tls" ]; then
-        uci set smartdns.$sec.bootstrap_dns='223.5.5.5'
-    fi
-}
-
-add_server 'ali'     '223.5.5.5'       'udp' 'cn'
-add_server 'dnspod'  '119.29.29.29'    'udp' 'cn'
-add_server 'baidu'   '180.76.76.76'    'udp' 'cn'
-
-add_server 'ali-doh'     'https://dns.alidns.com/dns-query'       'https' 'cn'
-add_server 'dnspod-doh'  'https://doh.pub/dns-query'              'https' 'cn'
-
-add_server 'ali-dot'     '223.5.5.5:853'                          'tls' 'cn'
-add_server 'dnspod-dot'  '119.29.29.29:853'                       'tls' 'cn'
-
-cat > /etc/smartdns/custom.conf << 'CUSTOMEOF'
-bootstrap-dns 223.5.5.5
-speed-check-mode ping,tcp:443
-max-reply-ip-num 3
-timeout 300
-retry 1
-nameserver /cn/
-CUSTOMEOF
-
-uci commit smartdns
-exit 0
-SMARTDNSEOF
-chmod +x "$UCI_DIR/94-smartdns"
 
 # 95 关闭冲突的硬件加速 (给 NSS 让路)
 cat > "$UCI_DIR/95-nss-guard" << 'GUARDEOF'

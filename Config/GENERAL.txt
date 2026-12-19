@@ -73,6 +73,7 @@ CONFIG_PACKAGE_routelinkd=y
 CONFIG_PACKAGE_kmod-sched-flower=y
 CONFIG_PACKAGE_kmod-sched-core=y
 CONFIG_PACKAGE_tc-tiny=y
+CONFIG_PACKAGE_luci-mod-dashboard=y
 
 #组播转单播（IPTV）
 CONFIG_PACKAGE_luci-app-rtp2httpd=y
